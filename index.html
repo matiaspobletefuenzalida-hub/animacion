@@ -7,8 +7,8 @@
     <script src="https://cdn.tailwindcss.com"></script>
     <style>
         body {
-            /* Color de fondo oscuro para contrastar, el canvas sigue siendo transparente */
-            background-color: #1a1a24; 
+            /* Fondo oscuro neutro para dar contraste al pixel art transparente */
+            background-color: #16161a; 
             color: #fff;
             font-family: 'Courier New', Courier, monospace;
             display: flex;
@@ -22,7 +22,7 @@
 
         #game-container {
             position: relative;
-            /* Escalado del canvas base (128x64) multiplicado x4 para que se vea pixel-perfect */
+            /* Escalado del canvas base (128x64) x4 para excelente nitidez pixel-art */
             width: 512px; 
             height: 256px;
             background: transparent; 
@@ -31,7 +31,6 @@
         #bard-canvas {
             width: 100%;
             height: 100%;
-            /* CRUCIAL para mantener el estilo 8-bit sin desenfoque */
             image-rendering: pixelated; 
             image-rendering: crisp-edges;
         }
@@ -85,10 +84,9 @@
 </head>
 <body>
 
-    <div class="ui-text">Animación actual: <span id="current-state-text" class="text-yellow-400 font-bold">Idle Tranquilo</span></div>
+    <div class="ui-text">Bardo: <span id="current-state-text" class="text-yellow-400 font-bold">Idle Tranquilo</span> | Poodle: <span id="poodle-state-text" class="text-amber-300 font-bold">Acostado</span></div>
     
     <div id="game-container">
-        <!-- Canvas ampliado a 128x64. Composición: Perro (Izq), Fuego (Centro), Bardo (Der) -->
         <canvas id="bard-canvas" width="128" height="64"></canvas>
     </div>
 
@@ -147,11 +145,11 @@
             fireYellow: '#edd55e',
             fireWhite: '#fffde7',
 
-            // Colores definitivos del Poodle: Amarillo/Dorado/Café claro
-            dogDark: '#b07b46',
-            dogLight: '#d69e54',
-            dogHighlight: '#f3c97c',
-            dogNose: '#3e2723',
+            // Colores cálidos y carismáticos para el Poodle
+            dogDark: '#a3713f',
+            dogLight: '#cc964e',
+            dogHighlight: '#e6bd75',
+            dogNose: '#301d1d',
             dogTongue: '#e57373', 
 
             fluteDark: '#d4e157',
@@ -166,6 +164,15 @@
         let animationTimer = 0;
         let lastTime = 0;
         let currentInstrument = 'lute'; 
+
+        // Variables de comportamiento del perro
+        let dogState = 'lying'; // 'lying' (acostado), 'standing' (pararse)
+        let dogTimer = 0;
+        let dogTailWag = 0;
+
+        // Pool de partículas y conteo de cuadros
+        let particles = [];
+        let frameCounter = 0;
 
         const animations = {
             'dormido': { speed: 800, frames: 4, name: "Dormido" },
@@ -201,68 +208,151 @@
             ctx.fillRect(Math.floor(x), Math.floor(y), Math.floor(w), Math.floor(h));
         }
 
-        // --- Dibujo Definitivo del Perro Poodle ---
+        function updateAndDrawParticles() {
+            for (let i = particles.length - 1; i >= 0; i--) {
+                let p = particles[i];
+                p.x += p.vx;
+                p.y += p.vy;
+                p.life -= p.decay;
+
+                if (p.life <= 0) {
+                    particles.splice(i, 1);
+                    continue;
+                }
+
+                if (p.type === 'smoke') {
+                    // Movimiento suave de lado a lado mientras sube lentamente al cielo
+                    p.vx += Math.sin(p.y / 10 + frameCounter / 40) * 0.005; 
+                    let size = Math.floor(1 + (1.0 - p.life) * 3);
+                    let opacity = p.life * 0.4;
+                    ctx.fillStyle = `rgba(120, 120, 130, ${opacity})`;
+                    ctx.fillRect(Math.floor(p.x), Math.floor(p.y), size, size);
+                } 
+                else if (p.type === 'ember') {
+                    // Brasas que flotan lentamente hacia arriba
+                    p.vx += Math.sin(p.y / 5 + frameCounter / 20) * 0.01;
+                    let opacity = p.life;
+                    let size = p.life > 0.5 ? 1 : 1;
+                    ctx.fillStyle = `rgba(217, 129, 59, ${opacity})`;
+                    ctx.fillRect(Math.floor(p.x), Math.floor(p.y), size, size);
+                }
+            }
+        }
+
+        function generateEnvironmentParticles() {
+            const fireX = 22; // Alineado exactamente con la posición de la fogata a la izquierda
+            const fireY = 38;
+
+            // Humo lento hacia el cielo
+            if (frameCounter % 35 === 0) {
+                particles.push({
+                    x: fireX - 2 + Math.random() * 4,
+                    y: fireY - 4,
+                    type: 'smoke',
+                    vx: (Math.random() * 0.02 - 0.01),
+                    vy: -(0.15 + Math.random() * 0.05), // Velocidad negativa constante (sube lentamente)
+                    life: 1.0,
+                    decay: 0.003 // Larga vida para alcanzar a subir antes de desaparecer
+                });
+            }
+
+            // Chispas/Brasas lentas hacia el cielo
+            if (frameCounter % 60 === 0 && Math.random() < 0.5) {
+                particles.push({
+                    x: fireX - 4 + Math.random() * 8,
+                    y: fireY,
+                    type: 'ember',
+                    vx: (Math.random() * 0.04 - 0.02),
+                    vy: -(0.2 + Math.random() * 0.1), // Sube lentamente con variaciones
+                    life: 1.0,
+                    decay: 0.005
+                });
+            }
+        }
+
         function drawDog(dx, dy, state, frame, timer) {
-            let headY = 0;
-            let tailRot = 0;
-            let bark = false;
-            
-            let breathe = Math.sin(timer / 250) * 0.5; 
+            let breathe = Math.sin(timer / 300) * 0.3;
+            ctx.save();
 
-            // Parpadeo ocasional para más vida
-            let isBlinking = false;
-            if (state !== 'dormido' && Math.floor(timer / 100) % 35 === 0) {
-                isBlinking = true;
-            }
+            // Volteamos horizontalmente para que el perrito mire hacia el bardo (izquierda)
+            ctx.translate(dx, 0);
+            ctx.scale(-1, 1);
 
-            if (state === 'dormido') {
-                headY = 4; 
-            } else if (state === 'alegre' || state === 'epica') {
-                tailRot = Math.sin(timer / 50) * 2; 
-                headY = Math.abs(Math.sin(timer / 100)) * 2; 
-                bark = (frame % 2 === 0);
-            } else {
-                tailRot = Math.sin(timer / 150) * 1; 
-                headY = breathe;
-            }
+            if (state === 'lying') {
+                // --- PERRO ACOSTADO (Posición predeterminada/defensiva y relajada) ---
+                let headY = 4 + breathe;
+                
+                // Cola descansando en el suelo
+                drawR(-10, dy + 8, 3, 3, colors.dogDark);
+                
+                // Cuerpo echado
+                drawR(-8, dy + 6, 15, 6, colors.dogDark); 
+                drawR(-9, dy + 5, 13, 6, colors.dogLight); 
+                drawR(-7, dy + 4, 11, 5, colors.dogHighlight); 
 
-            // Cuerpo Poodle
-            drawR(dx - 8, dy + 2, 14, 10, colors.dogDark); 
-            drawR(dx - 9, dy + 1, 12, 10, colors.dogLight); 
-            drawR(dx - 7, dy, 10, 8, colors.dogHighlight); 
-            
-            // Patas completas y visibles
-            drawR(dx - 6, dy + 11, 3, 3, colors.dogDark);
-            drawR(dx + 2, dy + 11, 3, 3, colors.dogDark);
-            
-            // Cola
-            drawR(dx - 11, dy + 2 - tailRot, 4, 4, colors.dogHighlight);
-            drawR(dx - 12, dy + 3 - tailRot, 2, 2, colors.dogLight);
+                // Patitas delanteras y traseras estiradas al nivel del suelo
+                drawR(-6, dy + 10, 4, 2, colors.dogDark);
+                drawR(3,  dy + 10, 4, 2, colors.dogDark);
 
-            // Cabeza
-            const hx = dx + 6;
-            const hy = dy - 4 + headY;
-            
-            drawR(hx - 2, hy, 10, 8, colors.dogLight);
-            drawR(hx - 1, hy - 2, 8, 6, colors.dogHighlight); 
-            drawR(hx, hy + 2, 4, 6, colors.dogDark); // Oreja
-            
-            drawR(hx + 6, hy + 3, 6, 4, colors.dogLight);
-            drawR(hx + 10, hy + 3, 3, 2, colors.dogNose); 
-            
-            // Ojos 100% visibles, nunca tapados
-            if (state === 'dormido' || isBlinking) {
-                drawR(hx + 5, hy + 2, 3, 1, colors.dogNose); 
-            } else {
+                // Cabeza baja cerca del suelo
+                const hx = 4;
+                const hy = dy + headY;
+                
+                drawR(hx - 2, hy, 9, 6, colors.dogLight);
+                drawR(hx - 1, hy - 2, 7, 5, colors.dogHighlight); 
+                drawR(hx, hy + 2, 3, 4, colors.dogDark); // Orejita caída
+                
+                drawR(hx + 5, hy + 2, 5, 3, colors.dogLight);
+                drawR(hx + 8, hy + 2, 2, 2, colors.dogNose); 
+                
+                // Ojos entrecerrados o parpadeando
+                if (currentState === 'dormido') {
+                    drawR(hx + 4, hy + 1, 2, 1, colors.dogNose); 
+                } else {
+                    drawR(hx + 4, hy, 2, 2, colors.outline);
+                    drawR(hx + 5, hy, 1, 1, '#fff');
+                }
+            } 
+            else if (state === 'standing') {
+                // --- PERRO PARADO (Ocurre ocasionalmente, mira atento) ---
+                let headY = breathe;
+                let tailRot = Math.sin(timer / 100) * 1.5;
+
+                // Cuerpo erguido
+                drawR(-8, dy + 2, 14, 10, colors.dogDark); 
+                drawR(-9, dy + 1, 12, 10, colors.dogLight); 
+                drawR(-7, dy, 10, 8, colors.dogHighlight); 
+                
+                // Patas levantadas y extendidas
+                drawR(-6, dy + 11, 3, 3, colors.dogDark);
+                drawR(2, dy + 11, 3, 3, colors.dogDark);
+                
+                // Cola feliz
+                drawR(-11, dy + 2 - tailRot, 4, 4, colors.dogHighlight);
+                drawR(-12, dy + 3 - tailRot, 2, 2, colors.dogLight);
+
+                // Cabeza en alto
+                const hx = 6;
+                const hy = dy - 3 + headY;
+                
+                drawR(hx - 2, hy, 10, 8, colors.dogLight);
+                drawR(hx - 1, hy - 2, 8, 6, colors.dogHighlight); 
+                drawR(hx, hy + 2, 4, 6, colors.dogDark); // Oreja
+                
+                drawR(hx + 6, hy + 3, 6, 4, colors.dogLight);
+                drawR(hx + 10, hy + 3, 3, 2, colors.dogNose); 
+                
+                // Ojos abiertos
                 drawR(hx + 5, hy + 1, 2, 2, colors.outline); 
                 drawR(hx + 6, hy + 1, 1, 1, '#fff'); 
+                
+                // Lengua sutil
+                if (currentState === 'alegre' || currentState === 'epica') {
+                    drawR(hx + 6, hy + 6, 2, 2, colors.dogTongue);
+                }
             }
 
-            // Ladrido
-            if (bark) {
-                drawR(hx + 7, hy + 6, 3, 2, colors.dogTongue);
-                drawR(hx + 8, hy + 5, 2, 1, colors.dogDark);
-            }
+            ctx.restore();
         }
         
         function drawInstrument(lx, ly, type) {
@@ -346,24 +436,23 @@
         function drawBard(state, frame) {
             ctx.clearRect(0, 0, canvas.width, canvas.height); 
 
-            // --- COMPOSICIÓN DEFINITIVA ---
-            // Fuego a un lado (Izq), Bardo al centro, Perro al otro lado (Der)
-            const fireX = 24;
-            const cx = 68; 
-            const dogX = 112; 
-            const dogY = 52; 
+            // --- DISEÑO DE COMPOSICIÓN BALANCEADO Y SEGURO ---
+            const fireX = 22; // Fuego a la izquierda
+            const cx = 64;    // Bardo al centro
+            const dogX = 106; // Perro a la derecha
             const fireY = 38;
             const cy = 34; 
+            const dogY = 52; 
 
             const currentTime = animationTimer + lastTime;
 
-            // 1. Dibujar el fuego en el fondo central
-            drawFireplace(fireX, fireY, frame + Math.floor(animationTimer/100)); 
+            // 1. Dibujar el Fuego
+            drawFireplace(fireX, fireY, frame + Math.floor(animationTimer/110)); 
 
             let headY = 0, headX = 0, armR_Y = 0, armR_X = 0, armL_X = 0; 
             let bodyY = 0, bodyX = 0, footY = 0, footX = 0, luteY = 0, luteX = 0;
             let featherRot = 0, capeSway = 0, smile = false, eyes = 'open';
-            let breathY = (state !== 'dormido') ? Math.sin(currentTime / 300) * 0.5 : 0;
+            let breathY = (state !== 'dormido') ? Math.sin(currentTime / 350) * 0.4 : 0;
 
             switch(state) {
                 case 'dormido':
@@ -403,31 +492,29 @@
             }
             bodyY += breathY;
 
-            // 2. Dibujar el Bardo (Capa, Banca, Cuerpo...)
+            // 2. Capa, Banco, Cuerpo del Bardo
             drawR(cx - 12 + capeSway, cy - 6 + bodyY, 26, 22, colors.capeDark);
             drawR(cx - 14 + capeSway, cy - 4 + bodyY, 30, 16, colors.capeLight);
 
             if (state === 'dormido') {
                 let p = (frame + animationTimer / animations[state].speed) % 4;
                 if (p > 1.5) {
-                    let px = cx + 8 + (p*2); let py = cy - 20 - (p*4);
+                    let px = cx - 18 - (p*2); let py = cy - 20 - (p*3);
                     drawR(px, py, 3, 1, '#fff'); drawR(px+1, py+1, 1, 1, '#fff'); drawR(px, py+2, 3, 1, '#fff');
-                }
-                if (p > 2.8) {
-                    let px = cx + 14 + (p*2); let py = cy - 28 - (p*4);
-                    drawR(px, py, 4, 1, '#fff'); drawR(px+2, py+1, 1, 1, '#fff'); drawR(px+1, py+2, 1, 1, '#fff'); drawR(px, py+3, 4, 1, '#fff');
                 }
             }
 
+            // Banca de madera
             drawR(cx - 24, cy + 12, 48, 4, colors.benchTop); 
             drawR(cx - 24, cy + 16, 48, 2, colors.benchFront); 
             drawR(cx - 20, cy + 18, 4, 12, colors.benchLegs); 
             drawR(cx + 16, cy + 18, 4, 12, colors.benchLegs); 
             drawR(cx - 18, cy + 22, 36, 2, colors.benchLegs);
 
+            // Piernas y diseño de botas
             drawR(cx - 10, cy + 12 + bodyY, 8, 12, colors.outline);
             drawR(cx - 9, cy + 12 + bodyY, 6, 12, colors.pants);
-            drawR(cx - 7, cy + 13 + bodyY, 2, 10, '#3f3f4e');
+            drawR(cx - 7, cy + 13 + bodyY, 2, 10, '#3f3f4e'); // Sombra/diseño de pantalones
             drawR(cx - 11, cy + 24 + bodyY, 10, 6, colors.bootsLight); 
             drawR(cx - 12, cy + 30 + bodyY, 12, 6, colors.bootsDark);
             drawR(cx - 12, cy + 34 + bodyY, 12, 2, colors.outline);
@@ -442,6 +529,7 @@
             drawR(cx + 1 + footX, cy + 36 + bodyY + footY, 16, 2, colors.outline);
             drawR(cx + 4 + footX, cy + 26 + bodyY + footY, 2, 4, colors.buckle);
 
+            // Chaleco y Camisa
             drawR(cx - 8 + bodyX, cy - 6 + bodyY, 16, 16, colors.shirtLight);
             drawR(cx - 10 + bodyX, cy - 6 + bodyY, 6, 14, colors.vestDark); 
             drawR(cx - 9 + bodyX, cy - 6 + bodyY, 4, 14, colors.vestLight);
@@ -451,6 +539,7 @@
             drawR(cx - 3 + bodyX, cy + 7 + bodyY, 6, 5, colors.buckle);
             drawR(cx - 1 + bodyX, cy + 8 + bodyY, 2, 3, colors.belt); 
 
+            // Cabeza del bardo con barba estilizada y sombrero medieval
             const hx = cx + headX;
             const hy = cy - 18 + headY + bodyY;
 
@@ -510,6 +599,7 @@
 
             drawInstrument(instX, instY, currentInstrument);
 
+            // Soporte físico inteligente de manos
             if (currentInstrument === 'drum') {
                 drawR(instX + 4 + armL_X, instY - 8, 2, 8, colors.drumStick);
                 drawR(instX + 3 + armL_X, instY - 10, 4, 3, colors.drumTop);
@@ -535,14 +625,44 @@
                 drawR(instX - 5 + armR_X, instY + armR_Y, 3, 1, colors.outline); 
             }
 
+            // 3. Dibujar al Perro Poodle (Capa superior absoluta)
+            drawDog(dogX, dogY, dogState, frame, currentTime);
             // 3. CAPA FINAL MÁXIMA (Z-INDEX TOP): Dibujar al perro Poodle
             // Esto asegura 100% que NINGÚN pixel de la banca o del bardo cubra al perrito.
-            ctx.save();
-            // Movemos el origen de dibujo y lo invertimos horizontalmente para que mire a la izquierda
-            ctx.translate(dogX, 0);
-            ctx.scale(-1, 1);
-            drawDog(0, dogY, state, frame, currentTime);
-            ctx.restore();
+            drawDog(dogX, dogY, dogState, frame, currentTime);
+
+            // 4. Dibujar partículas (Humo lento, Brasas lentas)
+            generateEnvironmentParticles();
+            updateAndDrawParticles();
+        }
+
+        function runAIStateControllers(deltaTime) {
+            frameCounter++;
+            dogTimer += deltaTime;
+
+            // Transición inteligente: El perro está casi siempre acostado. A veces se para brevemente.
+            if (currentState === 'dormido') {
+                // Si el bardo duerme, el poodle duerme/se acuesta inmediatamente
+                if (dogState !== 'lying') {
+                    dogState = 'lying';
+                }
+            } else {
+                if (dogState === 'lying') {
+                    // Cada 12 segundos, hay una baja probabilidad (20%) de que decida pararse
+                    if (dogTimer > 12000) {
+                        if (Math.random() < 0.20) {
+                            dogState = 'standing';
+                        }
+                        dogTimer = 0;
+                    }
+                } else if (dogState === 'standing') {
+                    // Se queda parado durante 4 segundos antes de volver a echarse
+                    if (dogTimer > 4000) {
+                        dogState = 'lying';
+                        dogTimer = 0;
+                    }
+                }
+            }
         }
 
         function gameLoop(timestamp) {
@@ -552,6 +672,8 @@
 
             const anim = animations[currentState];
             animationTimer += deltaTime;
+
+            runAIStateControllers(deltaTime);
 
             if (animationTimer >= anim.speed) {
                 animationTimer -= anim.speed; 
